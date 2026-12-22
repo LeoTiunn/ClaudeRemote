@@ -15,7 +15,9 @@ enum class ConnectionState {
     CONNECTING,
     CONNECTED,
     RECONNECTING,
-    DISCONNECTED
+    DISCONNECTED,
+    /** Off or asleep — normal, not a fault. */
+    OFFLINE
 }
 
 @Composable
@@ -28,7 +30,8 @@ fun ConnectionStatusDot(
         ConnectionState.CONNECTING -> Color(0xFFFFA000)    // Amber
         ConnectionState.CONNECTED -> Color(0xFF4CAF50)      // Green
         ConnectionState.RECONNECTING -> Color(0xFFFFA000)   // Amber
-        ConnectionState.DISCONNECTED -> Color(0xFFF44336)   // Red
+        ConnectionState.DISCONNECTED -> Color(0xFFF44336)    // Red
+        ConnectionState.OFFLINE -> Color(0xFF8C857D)       // Grey
     }
 
     Box(

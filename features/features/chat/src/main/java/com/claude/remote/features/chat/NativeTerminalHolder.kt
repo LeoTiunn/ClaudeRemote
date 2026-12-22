@@ -5,32 +5,34 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.util.TypedValue
-import com.claude.remote.core.ssh.DebugLog
-import com.claude.remote.core.ssh.ShellChannelHandle
-import com.claude.remote.core.ssh.SshClient
-import com.termux.terminal.SshTerminalSession
+import com.claude.remote.core.hub.DebugLog
+import com.claude.remote.core.hub.HubClient
+import com.claude.remote.core.hub.HubTerminal
+import com.claude.remote.core.hub.TerminalEnd
+import com.termux.terminal.RemoteTerminalSession
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalViewClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Holds native Termux TerminalView + SshTerminalSession (singleton).
- *
- * Uses JSch for SSH, connected directly to Termux's TerminalEmulator.
- * No external binary needed — all SSH happens in Java.
+ * Holds the native Termux TerminalView and the session it shows (singleton). The
+ * session's bytes come from the hub over a WebSocket, straight into the emulator.
  */
 @Singleton
 class NativeTerminalHolder @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val sshClient: SshClient
+    private val hub: HubClient
 ) {
     companion object {
         private const val DEFAULT_COLS = 52
@@ -50,7 +52,11 @@ class NativeTerminalHolder @Inject constructor(
 
     var attachedSessionName: String = ""
 
-    private var channelHandle: ShellChannelHandle? = null
+    @Volatile private var remote: HubTerminal? = null
+
+    /** The current terminal stopped by itself, not by [destroySession]. */
+    private val _ended = MutableSharedFlow<TerminalEnd>(extraBufferCapacity = 4)
+    val ended: SharedFlow<TerminalEnd> = _ended.asSharedFlow()
 
     var fontSize: Float = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         .getFloat("font_size", 16f)
@@ -160,63 +166,54 @@ class NativeTerminalHolder @Inject constructor(
         }
     }
 
-    /**
-     * Open a new shell channel on the existing SshClient session and bridge
-     * it to Termux's TerminalEmulator via SshTerminalSession.
-     *
-     * Uses channel.setOutputStream/setInputStream so JSch writes directly
-     * to our ByteQueue — no PipedInputStream, no reader/writer threads.
-     */
-    suspend fun createSshSession(): SshTerminalSession {
-        DebugLog.log("TERM", "Creating SSH terminal session")
-
+    /** Attach to [name] through the hub and show it. */
+    suspend fun openSession(name: String) {
         // Compute initial size from actual view dimensions if available
         val tv = terminalView
         val renderer = tv?.mRenderer
-        val initialCols: Int
-        val initialRows: Int
+        val cols: Int
+        val rows: Int
         if (tv != null && renderer != null && tv.width > 0 && tv.height > 0) {
             val fontW = renderer.fontWidth
             val fontH = renderer.fontLineSpacing
-            initialCols = Math.max(MIN_TERMINAL_SIZE, (tv.width / fontW).toInt())
-            initialRows = Math.max(MIN_TERMINAL_SIZE, (tv.height - fontH) / fontH)
-            DebugLog.log("TERM", "Using actual view size: ${initialCols}x${initialRows}")
+            cols = Math.max(MIN_TERMINAL_SIZE, (tv.width / fontW).toInt())
+            rows = Math.max(MIN_TERMINAL_SIZE, (tv.height - fontH) / fontH)
         } else {
-            initialCols = DEFAULT_COLS
-            initialRows = DEFAULT_ROWS
-            DebugLog.log("TERM", "Using fallback size: ${initialCols}x${initialRows}")
+            cols = DEFAULT_COLS
+            rows = DEFAULT_ROWS
         }
+        DebugLog.log("TERM", "Opening $name at ${cols}x${rows}")
 
-        // Step 1: Create SshTerminalSession + emulator on MAIN (Handler needs Looper)
-        // Do NOT set termSession yet — Compose recomposition would call attachSession()
-        // before resize callback is set, so PTY would never get resized.
-        val sshTermSession = withContext(Dispatchers.Main) {
-            val session = SshTerminalSession(sessionClient)
-            session.initializeEmulator(initialCols, initialRows)
-            session
+        // The emulator is built on Main (its Handler needs a Looper) and before the
+        // socket, so the first bytes already have somewhere to go.
+        val session = withContext(Dispatchers.Main) {
+            RemoteTerminalSession(sessionClient).also { it.initializeEmulator(cols, rows) }
         }
-
-        // Step 2: Open channel + start reader IMMEDIATELY on IO thread
-        // Reader must start right after connect — no thread switching gap
-        val handle = sshClient.openShellChannel(initialCols, initialRows)
-        channelHandle = handle
-
-        // Start reader/writer RIGHT NOW on IO thread — same context as channel.connect()
-        sshTermSession.startIo(handle.inputStream, handle.outputStream)
-
-        // Step 3: Set resize callback, THEN expose session, THEN attach view on Main
-        // Order matters: resize callback must be set before attachSession triggers updateSize
-        withContext(Dispatchers.Main) {
-            sshTermSession.setResizeCallback { newCols, newRows ->
-                Thread { handle.resizePty(newCols, newRows) }.start()
+        val terminal = hub.openTerminal(name, cols, rows, session::receive) { end ->
+            DebugLog.log("TERM", "$name: ${end.reason}")
+            val current = termSession === session
+            session.finishIfRunning()
+            if (current) _ended.tryEmit(end)
+        }
+        try {
+            withContext(Dispatchers.Main) {
+                // start() before attachSession(): attaching resizes, and that must reach
+                // the far end.
+                session.start(object : RemoteTerminalSession.Remote {
+                    override fun send(bytes: ByteArray, count: Int) = terminal.send(bytes, count)
+                    override fun resize(columns: Int, rows: Int) = terminal.resize(columns, rows)
+                    override fun close() = terminal.close()
+                })
+                remote = terminal
+                termSession = session
+                attachedSessionName = name
+                _sessionGeneration.value++
+                terminalView?.attachSession(session)
             }
-            termSession = sshTermSession  // Now safe — callback is set
-            _sessionGeneration.value++
-            terminalView?.attachSession(sshTermSession)
-            DebugLog.log("TERM", "SshTerminalSession attached (gen=${_sessionGeneration.value})")
+        } catch (e: Throwable) {
+            terminal.close()
+            throw e
         }
-
-        return sshTermSession
     }
 
     fun attachExistingSession() {
@@ -234,13 +231,12 @@ class NativeTerminalHolder @Inject constructor(
         termSession?.write(data, 0, data.size)
     }
 
-    fun isSessionRunning(): Boolean = termSession?.isRunning == true
-
-    /** Clear terminal screen immediately — used during session switch */
-    fun clearScreen() {
-        termSession?.emulator?.reset()
-        terminalView?.invalidate()
+    /** Snap tmux back to the live bottom, so typed text is not taken as scroll commands. */
+    fun leaveScrollback() {
+        remote?.leaveScrollback()
     }
+
+    fun isSessionRunning(): Boolean = termSession?.isRunning == true
 
     fun detachFromParent() {
         (terminalView?.parent as? ViewGroup)?.removeView(terminalView)
@@ -252,11 +248,11 @@ class NativeTerminalHolder @Inject constructor(
     }
 
     fun destroySession() {
-        termSession?.finishIfRunning()
-        termSession = null
-        _sessionGeneration.value++
+        val session = termSession
+        termSession = null   // first, so its end is not reported as a lost connection
+        remote = null
         attachedSessionName = ""
-        channelHandle?.disconnect?.invoke()
-        channelHandle = null
+        session?.finishIfRunning()
+        _sessionGeneration.value++
     }
 }

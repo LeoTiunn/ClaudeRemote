@@ -15,17 +15,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -38,6 +41,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,10 +63,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.claude.remote.core.tmux.groupedByProject
+import com.claude.remote.core.hub.HubDevice
+import com.claude.remote.core.hub.HubProject
+import com.claude.remote.core.hub.groupedByProject
+import com.claude.remote.features.settings.SettingsViewModel
+import com.claude.remote.features.settings.SignInDialog
 import com.claude.remote.core.ui.components.ConnectionState
 import com.claude.remote.core.ui.components.ConnectionStatusDot
 
@@ -75,22 +83,24 @@ fun SessionSwitcherScreen(
     /** Tablet sidebar only: the session open in the terminal pane — outlined, and
      *  its project kept expanded so you can always see where you are. */
     selectedSession: String? = null,
-    viewModel: SessionSwitcherViewModel = hiltViewModel()
+    viewModel: SessionSwitcherViewModel = hiltViewModel(),
+    settingsViewModel: SettingsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val settings by settingsViewModel.uiState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
-    // Projects the user has expanded (by cwd). Default empty = all collapsed.
+    // Projects the user has expanded (by key). Default empty = all collapsed.
     var expandedProjects by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(selectedSession, uiState.sessions) {
         uiState.sessions.firstOrNull { it.name == selectedSession }?.let {
-            expandedProjects = expandedProjects + it.cwd
+            expandedProjects = expandedProjects + it.project
         }
     }
 
-    // Refresh sessions every time this screen becomes visible (RESUMED)
+    // Follow the hub for as long as this screen is visible
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            viewModel.onScreenVisible()
+            viewModel.keepFresh()
         }
     }
 
@@ -120,7 +130,7 @@ fun SessionSwitcherScreen(
                 ConnectionStatusDot(state = uiState.connectionState)
                 Spacer(modifier = Modifier.size(8.dp))
                 Text(
-                    "Claude Remote",
+                    "webmux",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onBackground,
@@ -141,82 +151,30 @@ fun SessionSwitcherScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // Connection status banner (merged: disconnected + error)
-            if (uiState.connectionState == ConnectionState.DISCONNECTED && !uiState.isConnecting) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = uiState.error ?: "Not connected",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(onClick = { viewModel.connect() }) {
-                            Text("Connect")
-                        }
-                    }
-                }
-            } else if (uiState.isConnecting) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Text("Connecting...", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            } else if (uiState.error != null && uiState.connectionState == ConnectionState.CONNECTED) {
-                // Error while connected (e.g. load failed)
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = uiState.error!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { viewModel.clearError() }) {
-                            Text("Dismiss")
-                        }
-                    }
-                }
+            when {
+                !uiState.signedIn -> Banner("Not signed in", "Sign in", settingsViewModel::showSignIn)
+                uiState.error != null -> Banner(uiState.error!!, "Dismiss", viewModel::clearError)
+                uiState.connectionState == ConnectionState.DISCONNECTED && !uiState.isLoading ->
+                    Banner("Cannot reach the hub", "Retry", viewModel::refreshNow)
             }
 
-            if (uiState.connectionState == ConnectionState.CONNECTED || uiState.sessions.isNotEmpty() || uiState.repos.isNotEmpty()) {
-                // Repo search field
-                var searchQuery by remember { mutableStateOf("") }
+            if (uiState.devices.isNotEmpty()) {
+                DeviceRow(uiState.devices, uiState.deviceFilter, viewModel::filterDevice)
+            }
+
+            if (uiState.devices.isNotEmpty()) {
                 OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    value = uiState.query,
+                    onValueChange = viewModel::search,
                     // placeholder, not label — a Material floating label animates up on
                     // focus and shrinks; iOS shows a static placeholder that just clears.
-                    placeholder = { Text("Search repos to create session...") },
+                    placeholder = { Text("Open a project...") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = { viewModel.searchRepos(searchQuery) }
-                    ),
                     trailingIcon = {
-                        IconButton(onClick = { viewModel.searchRepos(searchQuery) }) {
-                            Icon(Icons.Default.Search, contentDescription = "Search")
+                        if (uiState.query.isEmpty()) Icon(Icons.Default.Search, contentDescription = null)
+                        else IconButton(onClick = { viewModel.search("") }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear")
                         }
                     },
                     modifier = Modifier
@@ -232,10 +190,9 @@ fun SessionSwitcherScreen(
                     // iOS packs rows with 2–4pt insets; 8dp reads noticeably looser.
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Active sessions section — grouped by project (cwd), collapsed by
-                    // default (webmux sidebar parity). Display uses the Claude Code
-                    // conversation name; tmux name stays the internal attach/kill id.
-                    if (!uiState.isSearching && uiState.sessions.isNotEmpty()) {
+                    // Active sessions section — grouped by project across every Mac,
+                    // collapsed by default (webmux sidebar parity).
+                    if (uiState.query.isBlank() && uiState.visibleSessions.isNotEmpty()) {
                         item {
                             // titleSmall, not titleMedium — iOS renders this as a plain
                             // List section header, which is a size smaller than the
@@ -247,20 +204,20 @@ fun SessionSwitcherScreen(
                                 modifier = Modifier.padding(bottom = 4.dp)
                             )
                         }
-                        uiState.sessions.groupedByProject().forEach { project ->
+                        uiState.visibleSessions.groupedByProject().forEach { project ->
                             // Identical structure to iOS: EVERY project is a header row that
                             // expands to reveal its indented session cards. No special-casing
                             // single-session projects — mixing project rows and session rows
                             // into one look made it impossible to tell them apart.
-                            item(key = "proj-${project.cwd}") {
-                                val isExpanded = expandedProjects.contains(project.cwd)
+                            item(key = "proj-${project.key}") {
+                                val isExpanded = expandedProjects.contains(project.key)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
                                             expandedProjects = if (isExpanded)
-                                                expandedProjects - project.cwd
-                                            else expandedProjects + project.cwd
+                                                expandedProjects - project.key
+                                            else expandedProjects + project.key
                                         }
                                         .padding(horizontal = 4.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -304,14 +261,16 @@ fun SessionSwitcherScreen(
                                     )
                                 }
                             }
-                            if (expandedProjects.contains(project.cwd)) {
+                            if (expandedProjects.contains(project.key)) {
                                 items(project.sessions, key = { "session-${it.name}" }) { session ->
                                     Card(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(start = 24.dp)
-                                            .clickable {
-                                                viewModel.attachSession(session.name)
+                                            // An offline Mac's sessions stay listed, greyed.
+                                            .alpha(if (session.online) 1f else 0.45f)
+                                            .clickable(enabled = session.online) {
+                                                viewModel.attachSession(session)
                                             },
                                         shape = RoundedCornerShape(12.dp),
                                         border = if (session.name == selectedSession)
@@ -346,18 +305,30 @@ fun SessionSwitcherScreen(
                                                 )
                                                 Spacer(modifier = Modifier.size(6.dp))
                                             }
-                                            Text(
-                                                text = session.displayName,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            IconButton(onClick = { viewModel.killSession(session.name) }) {
-                                                Icon(
-                                                    Icons.Default.Delete,
-                                                    contentDescription = "Kill session",
-                                                    tint = MaterialTheme.colorScheme.error
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = session.displayName,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
+                                                Text(
+                                                    text = session.detail,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (session.online) {
+                                                IconButton(onClick = { viewModel.askToClose(session) }) {
+                                                    Icon(
+                                                        Icons.Default.Close,
+                                                        contentDescription = "Close session",
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -368,40 +339,30 @@ fun SessionSwitcherScreen(
                         item { Spacer(modifier = Modifier.height(16.dp)) }
                     }
 
-                    // Search results OR history section
-                    if (uiState.isSearching && uiState.repos.isNotEmpty()) {
+                    val listed = if (uiState.query.isBlank()) uiState.recentProjects else uiState.searchResults
+                    if (listed.isNotEmpty()) {
                         item {
                             Text(
-                                "Search Results",
-                                style = MaterialTheme.typography.titleMedium,
+                                if (uiState.query.isBlank()) "Recent" else "Projects",
+                                style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(bottom = 4.dp)
                             )
                         }
-                        items(uiState.repos, key = { "repo-$it" }) { repo ->
-                            RepoCard(repo = repo) {
-                                searchQuery = ""
-                                viewModel.createSessionFromRepo(repo)
-                            }
-                        }
-                    } else if (uiState.repoHistory.isNotEmpty()) {
-                        item {
-                            Text(
-                                "Recent",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(bottom = 4.dp)
+                        items(listed, key = { "repo-${it.recentKey}" }) { project ->
+                            ProjectCard(
+                                project,
+                                enabled = !uiState.isWorking,
+                                onContinue = { viewModel.openProject(project, fresh = false) },
+                                onNew = { viewModel.openProject(project, fresh = true) }
                             )
                         }
-                        items(uiState.repoHistory, key = { "history-$it" }) { repo ->
-                            RepoCard(repo = repo) {
-                                viewModel.createSessionFromRepo(repo)
-                            }
-                        }
+                    } else if (uiState.query.isNotBlank()) {
+                        item { Hint("No Mac that is online has this project") }
                     }
 
                     // Loading spinner
-                    if (uiState.isLoading) {
+                    if (uiState.isLoading || uiState.isWorking) {
                         item {
                             Row(
                                 modifier = Modifier
@@ -415,66 +376,103 @@ fun SessionSwitcherScreen(
                         }
                     }
 
-                    if (uiState.sessions.isEmpty() && uiState.repoHistory.isEmpty() && !uiState.isLoading && searchQuery.isEmpty()) {
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(32.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
-                                    "Search for a repo to start a new session",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    if (uiState.visibleSessions.isEmpty() && listed.isEmpty() && uiState.query.isBlank() && !uiState.isLoading) {
+                        item { Hint("No sessions. Search for a project to start one.") }
                     }
                 }
+            } else if (uiState.isLoading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            } else if (uiState.signedIn && uiState.connectionState == ConnectionState.CONNECTED) {
+                Hint("No Macs have joined the hub yet. Add one on its Devices page.")
             }
         }
     }
 
-    // Password prompt dialog
-    if (uiState.showPasswordPrompt) {
-        var password by remember { mutableStateOf("") }
+    if (settings.showSignIn) SignInDialog(settingsViewModel, settings)
+
+    uiState.confirmClose?.let { request ->
         AlertDialog(
-            onDismissRequest = { viewModel.dismissPasswordPrompt() },
-            title = { Text("SSH Password") },
+            onDismissRequest = viewModel::cancelClose,
+            title = { Text(if (request.busy) "Claude is still working" else "Close session") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Enter password to connect")
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("Password") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
+                Text(
+                    if (request.busy) "Stop it and close \"${request.session.displayName}\" anyway?"
+                    else "Exit Claude in \"${request.session.displayName}\" on ${request.session.deviceName}? The conversation is kept."
+                )
             },
             confirmButton = {
-                Button(
-                    onClick = { viewModel.connectWithPassword(password) },
-                    enabled = password.isNotEmpty()
-                ) { Text("Connect") }
+                Button(onClick = viewModel::close) { Text(if (request.busy) "Stop and close" else "Close") }
             },
-            dismissButton = {
-                TextButton(onClick = { viewModel.dismissPasswordPrompt() }) { Text("Cancel") }
-            }
+            dismissButton = { TextButton(onClick = viewModel::cancelClose) { Text("Cancel") } }
         )
     }
 }
 
 @Composable
-private fun RepoCard(repo: String, onClick: () -> Unit) {
+private fun Banner(text: String, action: String, onAction: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = onAction) { Text(action) }
+        }
+    }
+}
+
+/** Every joined Mac; the ones not connected are greyed out but still selectable, to see
+ *  what was running there. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeviceRow(devices: List<HubDevice>, selected: String?, onSelect: (String?) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FilterChip(selected = selected == null, onClick = { onSelect(null) }, label = { Text("All") })
+        devices.forEach { device ->
+            FilterChip(
+                selected = selected == device.id,
+                onClick = { onSelect(if (selected == device.id) null else device.id) },
+                label = { Text(device.name) },
+                leadingIcon = {
+                    ConnectionStatusDot(
+                        if (device.online) ConnectionState.CONNECTED else ConnectionState.OFFLINE,
+                        size = 8.dp
+                    )
+                },
+                modifier = Modifier.alpha(if (device.online) 1f else 0.5f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(32.dp)
+    )
+}
+
+/** Tap to carry on with the latest conversation there, + for a new one. */
+@Composable
+private fun ProjectCard(project: HubProject, enabled: Boolean, onContinue: () -> Unit, onNew: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() },
+            .clickable(enabled = enabled, onClick = onContinue),
         shape = RoundedCornerShape(12.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         colors = CardDefaults.cardColors(
@@ -482,7 +480,7 @@ private fun RepoCard(repo: String, onClick: () -> Unit) {
         )
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -491,15 +489,19 @@ private fun RepoCard(repo: String, onClick: () -> Unit) {
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.size(12.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
+                Text(text = project.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = repo.substringAfterLast("/"),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = "~/Developer/$repo",
+                    text = project.deviceName,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onNew, enabled = enabled) {
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = "New conversation",
+                    tint = MaterialTheme.colorScheme.primary
                 )
             }
         }

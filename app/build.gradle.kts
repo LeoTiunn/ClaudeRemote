@@ -13,8 +13,8 @@ android {
         applicationId = "com.claude.remote.app"
         minSdk = 28
         targetSdk = 34
-        versionCode = 272
-        versionName = "9.10.3"
+        versionCode = 273
+        versionName = "10.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -78,8 +78,7 @@ android {
 
 dependencies {
     implementation(project(":core:core:ui"))
-    implementation(project(":core:core:ssh"))
-    implementation(project(":core:core:tmux"))
+    implementation(project(":core:core:hub"))
     implementation(project(":features:features:chat"))
     implementation(project(":features:features:session"))
     implementation(project(":features:features:settings"))

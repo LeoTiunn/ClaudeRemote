@@ -1,6 +1,6 @@
 package com.claude.remote.features.chat
 
-import com.claude.remote.core.tmux.TmuxSession
+import com.claude.remote.core.hub.HubSession
 import com.claude.remote.core.ui.components.ConnectionState
 
 data class ChatUiState(
@@ -10,7 +10,7 @@ data class ChatUiState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val isTerminalMode: Boolean = false,
     val sessionName: String = "",
-    val availableSessions: List<TmuxSession> = emptyList(),
+    val availableSessions: List<HubSession> = emptyList(),
     val isLoadingSessions: Boolean = false,
     val isUploading: Boolean = false,
     val uploadFileName: String? = null,

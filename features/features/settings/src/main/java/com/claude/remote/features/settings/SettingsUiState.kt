@@ -1,14 +1,14 @@
 package com.claude.remote.features.settings
 
 data class SettingsUiState(
-    val sshHost: String = "asune.asuscomm.com",
-    val sshPort: String = "22",
-    val sshUsername: String = "leo.chang",
-    val tmuxPath: String = "tmux",
-    val claudePath: String = "claude",
+    val hubUrl: String = "",
+    val username: String = "",
+    val signedIn: Boolean = false,
+    val showSignIn: Boolean = false,
+    val isSigningIn: Boolean = false,
+    val signInError: String? = null,
     val theme: AppTheme = AppTheme.SYSTEM,
-    val fontSize: Float = 16f,
-    val showPasswordDialog: Boolean = false
+    val fontSize: Float = 16f
 )
 
 enum class AppTheme {

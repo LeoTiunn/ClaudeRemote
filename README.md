@@ -69,26 +69,26 @@ cp client/bin/* ~/.local/bin/
 
 See [`client/README.md`](client/README.md) for full setup (sshpass, Keychain).
 
-## Android App (`android/`)
+## Android App
 
-Native Android app that connects via SSH to the remote server and provides a terminal UI for Claude CLI through tmux.
+One connection: the [webmux](https://github.com/LeoTiunn/webmux) hub on the NAS. The hub
+reaches the Macs, so the app needs no SSH, no host list and no VPN.
 
-### Features
+- Every Mac's sessions, grouped by project; Macs that are off are greyed out
+- Open, continue, start and close sessions
+- Native terminal, voice input, file attachments
+- Reconnects by itself when the phone changes networks
+- Settings → App Update installs the latest GitHub release (published by CI on every push
+  to `main`)
 
-- Full xterm.js terminal via WebView
-- Session switcher (list, attach, kill tmux sessions)
-- Voice input (on-device Android SpeechRecognizer)
-- File attachments (pick/camera, upload via SCP)
-- Auto-reconnect on network loss
-- Light/dark/system theme
-
-### Build
+Sign in once with the hub address, username, password and 6-digit code. The app keeps only
+the session, encrypted; not the password. The hub needs a certificate the phone trusts: a
+public one, or webmux's own CA installed on the phone.
 
 ```bash
-cd android
-./gradlew assembleDebug
+./gradlew assembleDebug testDebugUnitTest
 ```
 
-### Tech Stack
+Kotlin, Jetpack Compose, OkHttp, Termux terminal view, Hilt.
 
-Kotlin, Jetpack Compose, Apache MINA sshd, EncryptedSharedPreferences, Coroutines + Flow
+**iOS:** open the hub in Safari and use Share → Add to Home Screen.

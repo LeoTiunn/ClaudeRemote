@@ -8,7 +8,8 @@ composeBom = "2024.02.00"
 navigationCompose = "2.7.7"
 hilt = "2.50"
 hiltNavigationCompose = "1.2.0"
-jsch = "0.2.17"
+securityCrypto = "1.1.0-alpha06"
+json = "20240303"
 coroutines = "1.7.3"
 okhttp = "4.12.0"
 richtext = "0.17.0"
@@ -46,8 +47,8 @@ hilt-android = { group = "com.google.dagger", name = "hilt-android", version.ref
 hilt-compiler = { group = "com.google.dagger", name = "hilt-compiler", version.ref = "hilt" }
 hilt-navigation-compose = { group = "androidx.hilt", name = "hilt-navigation-compose", version.ref = "hiltNavigationCompose" }
 
-# SSH
-jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+# Encrypted preferences
+androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 
 # Coroutines
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -62,6 +63,9 @@ coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coi
 
 # OkHttp
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
+okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
+okhttp-tls = { group = "com.squareup.okhttp3", name = "okhttp-tls", version.ref = "okhttp" }
+json = { group = "org.json", name = "json", version.ref = "json" }
 
 # Testing
 junit = { group = "junit", name = "junit", version.ref = "junit" }

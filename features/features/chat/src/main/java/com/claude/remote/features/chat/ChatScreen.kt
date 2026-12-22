@@ -73,11 +73,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.claude.remote.core.tmux.groupedByProject
+import com.claude.remote.core.hub.HubSession
+import com.claude.remote.core.hub.groupedByProject
 import com.claude.remote.core.ui.components.ConnectionState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +95,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -113,8 +116,9 @@ fun ChatScreen(
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val current = uiState.availableSessions.firstOrNull { it.name == uiState.sessionName }
     var showSessionSheet by remember { mutableStateOf(false) }
-    var killConfirmSession by remember { mutableStateOf<String?>(null) }
+    var closeConfirm by remember { mutableStateOf<HubSession?>(null) }
     var showRestartCliDialog by remember { mutableStateOf(false) }
     var showRefreshTokenDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -139,16 +143,16 @@ fun ChatScreen(
         viewModel.initVoiceInput(context)
     }
 
-    // On resume: probe SSH connection, reconnect if dead
+    // On resume: reattach if the connection died while away
     LaunchedEffect(lifecycleOwner) {
         var firstResume = true
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (firstResume) {
-                firstResume = false
-                return@repeatOnLifecycle
+            if (firstResume) firstResume = false else viewModel.onResumed()
+            try {
+                awaitCancellation()
+            } finally {
+                viewModel.onPaused()
             }
-            // Probe SSH with actual command — don't trust cached connectionState
-            viewModel.checkConnectionAndReconnect()
         }
     }
 
@@ -206,12 +210,22 @@ fun ChatScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 if (uiState.sessionName.isEmpty()) "Claude Remote"
-                                else uiState.availableSessions
-                                    .firstOrNull { it.name == uiState.sessionName }?.displayName
-                                    ?: uiState.sessionName,
+                                else current?.displayName ?: uiState.sessionName.substringAfter('/'),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
+                            current?.let {
+                                Text(
+                                    it.deviceName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            }
                             if (uiState.isTerminalMode) {
                                 Icon(
                                     Icons.Default.KeyboardArrowDown,
@@ -235,11 +249,11 @@ fun ChatScreen(
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                 }
                             } else {
-                                // Grouped by project (cwd), collapsed by default. Display
+                                // Grouped by project , collapsed by default. Display
                                 // uses the Claude Code conversation name; tmux name is the
                                 // internal switch/kill id.
-                                uiState.availableSessions.groupedByProject().forEach { project ->
-                                    val isExpanded = expandedProjects.contains(project.cwd)
+                                uiState.availableSessions.filter { it.online }.groupedByProject().forEach { project ->
+                                    val isExpanded = expandedProjects.contains(project.key)
                                     // Same structure for every project (matches iOS): a header
                                     // row that expands to its sessions. No single-session
                                     // shortcut — it made project rows and session rows
@@ -269,8 +283,8 @@ fun ChatScreen(
                                         },
                                         onClick = {
                                             expandedProjects = if (isExpanded)
-                                                expandedProjects - project.cwd
-                                            else expandedProjects + project.cwd
+                                                expandedProjects - project.key
+                                            else expandedProjects + project.key
                                         }
                                     )
                                     if (isExpanded) {
@@ -288,17 +302,24 @@ fun ChatScreen(
                                                             onLongClick = {
                                                                 if (!isCurrent) {
                                                                     showSessionSheet = false
-                                                                    killConfirmSession = session.name
+                                                                    closeConfirm = session
                                                                 }
                                                             }
                                                         ),
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        Text(
-                                                            session.displayName,
-                                                            color = if (isCurrent) MaterialTheme.colorScheme.primary
-                                                                else MaterialTheme.colorScheme.onSurface
-                                                        )
+                                                        Column {
+                                                            Text(
+                                                                session.displayName,
+                                                                color = if (isCurrent) MaterialTheme.colorScheme.primary
+                                                                    else MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                session.detail,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
                                                     }
                                                 },
                                                 leadingIcon = {
@@ -465,7 +486,7 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularProgressIndicator(
+                            if (uiState.isReconnecting) CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -622,87 +643,68 @@ fun ChatScreen(
         }
     }
 
-    // Restart CLI dialog — this session or all
     if (showRestartCliDialog) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showRestartCliDialog = false },
-            title = { Text("Restart CLI") },
-            text = { Text("Exit Claude CLI and restart with --continue.") },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        showRestartCliDialog = false
-                        viewModel.restartCli(allSessions = true)
-                    }
-                ) {
-                    Text("All Sessions")
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        showRestartCliDialog = false
-                        viewModel.restartCli(allSessions = false)
-                    }
-                ) {
-                    Text("This Session")
-                }
-            }
+        ConfirmDialog(
+            title = "Restart CLI",
+            text = "Exit Claude in this session and start it again.",
+            confirm = "Restart",
+            onDismiss = { showRestartCliDialog = false },
+            onConfirm = viewModel::restartCli
         )
     }
 
-    // Refresh Token dialog — this session or all
     if (showRefreshTokenDialog) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showRefreshTokenDialog = false },
-            title = { Text("Refresh Token") },
-            text = { Text("Refresh API token, then restart Claude CLI.") },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        showRefreshTokenDialog = false
-                        viewModel.refreshToken(allSessions = true)
-                    }
-                ) {
-                    Text("All Sessions")
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        showRefreshTokenDialog = false
-                        viewModel.refreshToken(allSessions = false)
-                    }
-                ) {
-                    Text("This Session")
-                }
-            }
+        ConfirmDialog(
+            title = "Refresh Token",
+            text = "Exit Claude in this session, refresh the API token, and start it again.",
+            confirm = "Refresh",
+            onDismiss = { showRefreshTokenDialog = false },
+            onConfirm = viewModel::refreshToken
         )
     }
 
-    // Kill session confirmation dialog
-    killConfirmSession?.let { sessionName ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { killConfirmSession = null },
-            title = { Text("Kill Session") },
-            text = { Text("Kill tmux session \"$sessionName\"?") },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        viewModel.killSession(sessionName)
-                        killConfirmSession = null
-                    }
-                ) {
-                    Text("Kill", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { killConfirmSession = null }) {
-                    Text("Cancel")
-                }
-            }
+    closeConfirm?.let { session ->
+        ConfirmDialog(
+            title = "Close session",
+            text = "Exit Claude in \"${session.displayName}\" on ${session.deviceName}? The conversation is kept.",
+            confirm = "Close",
+            onDismiss = { closeConfirm = null },
+            onConfirm = { viewModel.closeSession(session.name) }
         )
     }
+
+    uiState.error?.let { error ->
+        ConfirmDialog(
+            title = "Something went wrong",
+            text = error,
+            confirm = "OK",
+            onDismiss = viewModel::clearError,
+            onConfirm = {},
+            cancel = null
+        )
+    }
+}
+
+@Composable
+private fun ConfirmDialog(
+    title: String,
+    text: String,
+    confirm: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+    cancel: String? = "Cancel"
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { onDismiss(); onConfirm() }) { Text(confirm) }
+        },
+        dismissButton = cancel?.let {
+            { androidx.compose.material3.TextButton(onClick = onDismiss) { Text(it) } }
+        }
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

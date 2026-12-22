@@ -33,8 +33,7 @@ android {
 
 dependencies {
     implementation(project(":core:core:ui"))
-    implementation(project(":core:core:ssh"))
-    implementation(project(":core:core:tmux"))
+    implementation(project(":core:core:hub"))
     implementation(project(":features:features:settings"))
 
     implementation(libs.androidx.core.ktx)

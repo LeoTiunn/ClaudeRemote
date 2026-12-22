@@ -4,71 +4,47 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Native Android app (Kotlin + Jetpack Compose) that connects via SSH to a remote server and pipes messages to/from a tmux session running the Claude CLI. The UI mirrors the Claude iOS app experience.
-
-Remote server: `leo.chang@asune.asuscomm.com` (SSH)
-
-## Architecture
+Native Android app (Kotlin + Jetpack Compose) for the webmux hub: every Mac's tmux/Claude
+sessions in one list, with a native terminal. iOS uses the hub in the browser; the app in
+`ios/` is the older SSH client and is not maintained with this one.
 
 ```
-┌─────────────┐         SSH          ┌──────────────────┐         tmux
-│  Android    │ ←───────────────→   │  Remote Server   │ ←──── claude CLI
-│  App        │    (Apache MINA      │                  │
-│             │     sshd library)     │                  │
-└─────────────┘                     └──────────────────┘
+Android app ──HTTPS / WebSocket──> webmux hub (NAS) <──WebSocket── webmux on each Mac ── tmux
 ```
 
-### Key Components
+The app connects to the hub and nothing else. No SSH, no per-Mac addresses, no shell
+commands: anything it needs from a Mac must be an operation the hub offers. The hub lives in
+the webmux repo (`webmux_hub.py`; API notes in its README under "Hub").
 
-- **SSH Client** — Apache MINA sshd for SSH connections
-- **Session Manager** — Manages tmux session lifecycle (list, attach, send input, stream output)
-- **Chat UI** — Jetpack Compose with streaming message list, input bar
-- **Voice Input** — Android SpeechRecognizer API (free, on-device)
-- **File Picker** — Android document/camera intents
+## Modules
 
-### Tech Stack
+| Module | What |
+|---|---|
+| `core/core/hub` | `HubClient` (sign-in, lists, open/close, upload, terminal socket), `HubStore` (encrypted address + session), models. Tests here. |
+| `core/core/ui` | Theme, status dot, tablet layout |
+| `features/features/session` | Session list: devices, projects, sessions |
+| `features/features/chat` | Terminal screen; `NativeTerminalHolder` joins the socket to Termux's emulator |
+| `features/features/settings` | Hub sign-in, appearance, app updater |
+| `terminal-emulator`, `terminal-view` | Termux; ours: `RemoteTerminalSession` |
 
-- **Language:** Kotlin
-- **UI:** Jetpack Compose
-- **SSH:** Apache MINA sshd
-- **Storage:** EncryptedSharedPreferences (Android Keystore)
-- **Voice:** Android SpeechRecognizer API
-- **Networking:** Kotlin Coroutines + Flow
-- **Architecture:** MVVM with Clean Architecture layers
+## Rules
 
-## Features
+- Session ids are `<device>/<tmux name>`. A project key is the same on every Mac that has the repo.
+- The password is never stored. The hub's session cookie is, encrypted. A 401 means sign in again.
+- Redirects are never followed, so the cookie cannot leave the hub.
+- `RemoteTerminalSession.receive()` blocks when the emulator is behind. Keep it that way: it is
+  the backpressure that stops a fast pane from filling memory.
+- `HubException` is an answer (do not retry). Any other `IOException` is an outage (retry).
+- Closing asks first, and asks again if Claude is busy. Never kill a tmux session.
 
-### Chat UI
-- Streaming responses with typing indicator
-- Markdown rendering (code blocks, bold, italic)
-- Copy/regenerate message buttons
-- Attachments shown inline
-- Light/dark/system theme
+## Build and release
 
-### Session Management
-- Pull-down session switcher
-- Lists all active tmux sessions with repo names
-- Tap to switch, swipe to kill
-- "New Session" → pick repo and create tmux session
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+./gradlew assembleDebug testDebugUnitTest
+```
 
-### Voice Input
-- Tap mic → Android speech recognition (free, on-device)
-- Shows "Listening..." with waveform animation
-- Tap again or pause to stop
-
-### File Attachments
-- Pick files from device or camera
-- Images displayed inline
-- Files uploaded to remote `~/Downloads/attachments/`
-- Path sent to Claude CLI with message
-
-### Security
-- SSH password stored in Android Keystore via EncryptedSharedPreferences
-- Auto-connects after first login
-
-## Development Notes
-
-- Full design specification: `2026-03-20-claude-remote-android-design.md`
-- SSH connection persists in background with auto-reconnect
-- tmux binary path and Claude CLI path are configurable
-- Network loss: queue messages, send when reconnected
+Every push to `main` makes CI publish `v<versionName>` with the APK, and phones install it from
+Settings → App Update. So bump `versionCode` and `versionName` in `app/build.gradle.kts`, and
+treat a push to `main` as a release. The repo must stay public for the updater, and
+`debug.keystore` must not change, or updates stop installing.

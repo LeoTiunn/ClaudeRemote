@@ -33,7 +33,7 @@ android {
 
 dependencies {
     implementation(project(":core:core:ui"))
-    implementation(project(":core:core:ssh"))
+    implementation(project(":core:core:hub"))
     implementation(project(":features:features:chat"))
 
     implementation(libs.androidx.core.ktx)
@@ -52,8 +52,6 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
-
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
