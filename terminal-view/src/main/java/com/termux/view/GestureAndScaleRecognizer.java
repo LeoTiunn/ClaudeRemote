@@ -30,6 +30,8 @@ final class GestureAndScaleRecognizer {
     private final ScaleGestureDetector mScaleDetector;
     final Listener mListener;
     boolean isAfterLongPress;
+    /** The finger that was just lifted made one plain tap: no scroll, pinch, long press or second tap. */
+    boolean isTap;
 
     public GestureAndScaleRecognizer(Context context, Listener listener) {
         mListener = listener;
@@ -48,6 +50,12 @@ final class GestureAndScaleRecognizer {
             @Override
             public boolean onDown(MotionEvent e) {
                 return mListener.onDown(e.getX(), e.getY());
+            }
+
+            @Override
+            public boolean onSingleTapUp(MotionEvent e) {
+                isTap = true;
+                return false;
             }
 
             @Override
@@ -89,6 +97,7 @@ final class GestureAndScaleRecognizer {
     }
 
     public void onTouchEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) isTap = false;
         mGestureDetector.onTouchEvent(event);
         mScaleDetector.onTouchEvent(event);
         switch (event.getAction()) {

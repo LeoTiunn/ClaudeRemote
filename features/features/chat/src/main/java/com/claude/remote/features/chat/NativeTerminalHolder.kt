@@ -1,6 +1,9 @@
 package com.claude.remote.features.chat
 
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -101,6 +104,15 @@ class NativeTerminalHolder @Inject constructor(
     private val viewClient = object : TerminalViewClient {
         override fun onScale(scale: Float): Float = 1.0f
         override fun onSingleTapUp(e: MotionEvent?) {}
+        override fun onLinkTapped(url: String): Boolean = try {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        } catch (e: ActivityNotFoundException) {
+            DebugLog.log("TERM", "No app can open links")
+            false
+        }
         override fun shouldBackButtonBeMappedToEscape(): Boolean = false
         override fun shouldEnforceCharBasedInput(): Boolean = false
         override fun shouldUseCtrlSpaceWorkaround(): Boolean = false

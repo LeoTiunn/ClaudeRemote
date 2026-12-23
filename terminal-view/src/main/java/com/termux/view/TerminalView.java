@@ -39,6 +39,7 @@ import androidx.annotation.RequiresApi;
 
 import com.termux.terminal.KeyHandler;
 import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalLinks;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
 import com.termux.view.textselection.TextSelectionCursorController;
@@ -143,6 +144,11 @@ public final class TerminalView extends View {
             @Override
             public boolean onUp(MotionEvent event) {
                 mScrollRemainder = 0.0f;
+                if (mEmulator != null && !isSelectingText() && mGestureRecognizer.isTap && openLinkAt(event)) {
+                    // The tap was for the link, so the program does not get a click.
+                    scrolledWithFinger = false;
+                    return true;
+                }
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
                     // for zooming.
@@ -551,6 +557,12 @@ public final class TerminalView extends View {
             row += mTopRow;
         }
         return new int[] { column, row };
+    }
+
+    private boolean openLinkAt(MotionEvent event) {
+        int[] columnAndRow = getColumnAndRow(event, true);
+        String url = TerminalLinks.urlAt(mEmulator.getScreen(), columnAndRow[0], columnAndRow[1]);
+        return url != null && mClient.onLinkTapped(url);
     }
 
     /** Send a single mouse event code to the terminal. */
