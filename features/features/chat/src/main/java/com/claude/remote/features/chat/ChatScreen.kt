@@ -58,6 +58,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -80,6 +81,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.claude.remote.core.hub.HubSession
 import com.claude.remote.core.hub.groupedByProject
+import com.claude.remote.core.hub.onOneDevice
 import com.claude.remote.core.ui.components.ConnectionState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,6 +138,8 @@ fun ChatScreen(
     val topFocusManager = LocalFocusManager.current
     // Projects expanded in the session dropdown (by cwd). Default = all collapsed.
     var expandedProjects by remember { mutableStateOf(emptySet<String>()) }
+    // Mac picked in the dropdown; null = the one this session runs on.
+    var pickedDevice by remember { mutableStateOf<String?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -200,6 +204,7 @@ fun ChatScreen(
                                         topFocusManager.clearFocus(force = true)
                                         topKeyboardController?.hide()
                                         viewModel.loadAvailableSessions()
+                                        pickedDevice = null
                                         showSessionSheet = true
                                     }
                                 },
@@ -249,10 +254,40 @@ fun ChatScreen(
                                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                 }
                             } else {
-                                // Grouped by project , collapsed by default. Display
+                                // One Mac at a time: pick it here, its sessions follow.
+                                val onDevice = uiState.availableSessions
+                                    .onOneDevice(pickedDevice, uiState.sessionName)
+                                if (onDevice.devices.size > 1) {
+                                    onDevice.devices.forEach { (id, name) ->
+                                        val isSelected = id == onDevice.selected
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = if (isSelected) MaterialTheme.colorScheme.primary
+                                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                RadioButton(
+                                                    selected = isSelected,
+                                                    onClick = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                pickedDevice = id
+                                                expandedProjects = emptySet()
+                                            }
+                                        )
+                                    }
+                                    Divider()
+                                }
+                                // Grouped by project, collapsed by default. Display
                                 // uses the Claude Code conversation name; tmux name is the
                                 // internal switch/kill id.
-                                uiState.availableSessions.filter { it.online }.groupedByProject().forEach { project ->
+                                onDevice.sessions.groupedByProject().forEach { project ->
                                     val isExpanded = expandedProjects.contains(project.key)
                                     // Same structure for every project (matches iOS): a header
                                     // row that expands to its sessions. No single-session
@@ -315,7 +350,7 @@ fun ChatScreen(
                                                                     else MaterialTheme.colorScheme.onSurface
                                                             )
                                                             Text(
-                                                                session.detail,
+                                                                session.activity,
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )

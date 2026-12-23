@@ -35,13 +35,36 @@ data class HubSession(
 
     /** Second line of a row: which Mac, and what it is doing. */
     val detail: String
-        get() = listOf(deviceName, if (online) status else "offline", branch)
+        get() = listOf(deviceName, activity).filter { it.isNotEmpty() }.joinToString(" · ")
+
+    /** [detail] without the Mac, for a list that shows one Mac at a time. */
+    val activity: String
+        get() = listOf(if (online) status else "offline", branch)
             .filter { it.isNotEmpty() }.joinToString(" · ")
 }
 
 /** Sessions of one repo, whichever Macs they run on. */
 data class ProjectGroup(val key: String, val sessions: List<HubSession>) {
     val name: String get() = key.trimEnd('/').substringAfterLast('/').ifEmpty { key }
+}
+
+/** The sessions of one Mac, and the Macs to choose from (id to name, by name). */
+data class DeviceSessions(
+    val devices: List<Pair<String, String>>,
+    val selected: String?,
+    val sessions: List<HubSession>
+)
+
+/** Narrow to one Mac, never a mix: [picked], else the Mac of [currentSession], else the
+ *  first. Only Macs that are online and have sessions count. */
+fun List<HubSession>.onOneDevice(picked: String?, currentSession: String): DeviceSessions {
+    val online = filter { it.online }
+    val devices = online.map { it.device to it.deviceName.ifEmpty { it.device } }
+        .distinctBy { it.first }.sortedBy { it.second.lowercase() }
+    val ids = devices.map { it.first }
+    val selected = listOf(picked, currentSession.substringBefore('/')).firstOrNull { it in ids }
+        ?: ids.firstOrNull()
+    return DeviceSessions(devices, selected, online.filter { it.device == selected })
 }
 
 /** Group by project in first-seen order, like the webmux sidebar. */
