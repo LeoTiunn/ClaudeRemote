@@ -1,6 +1,6 @@
 # NOW
 
-_Last updated: 2026-12-22 · KGTEH2HXKQ_
+_Last updated: 2026-12-22 · Mac mini_
 
 ## In progress
 - None.
